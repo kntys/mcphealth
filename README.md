@@ -1,0 +1,62 @@
+# mcphealth（試作 v0.1.0）
+
+MCPクライアントの設定ファイルを読み、接続しているMCPサーバーごとに次の項目を**一覧にする** Go 製の単一バイナリCLIです。外部への依存はなく、標準ライブラリだけで書いています。
+
+| 項目 | 取得方法 | 既定で出るか |
+|---|---|---|
+| サーバー名・接続方式（stdio / http / sse） | 設定ファイル | 出る |
+| 設定ファイルに平文で入っていそうな鍵 | 設定ファイル（env, args, headers, URLのクエリ） | 出る |
+| ツール数 | `tools/list` | `--connect` を付けたとき |
+| ツール定義のトークン量の目安 | `tools/list` の JSON バイト数 ÷ 4 | `--connect` を付けたとき |
+| `readOnlyHint` / `destructiveHint` の付き方 | `tools/list` の annotations | `--connect` を付けたとき |
+| 名前が書き込み・削除系に見えるのに `destructiveHint: true` が無いツール | ツール名を単語に分けて照合 | `--connect` を付けたとき |
+
+> この出力はレビューのための一覧です。安全性を保証・判定するものではありません。列が空でも、そのサーバーが安全だという意味にはなりません。
+
+## 使い方
+
+```sh
+go build -o mcphealth .
+
+./mcphealth                      # 既定の場所の設定ファイルを読む（サーバーは起動しない）
+./mcphealth --connect            # 各サーバーに接続して tools/list を読む
+./mcphealth --config path/to/mcp.json --json
+```
+
+`--connect` は、設定に書かれた stdio コマンドを**実際に起動**し、URL にもリクエストを送ります。起動したプロセスは一覧を取ったあと終了させます。
+
+### 既定で読む設定ファイル
+
+- Claude Desktop: `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）、`%APPDATA%\Claude\...`（Windows）、`~/.config/Claude/...`（Linux）
+- Claude Code: `~/.claude.json`（トップレベルと `projects.<path>.mcpServers`）、カレントディレクトリの `.mcp.json`
+- Cursor: `~/.cursor/mcp.json`、カレントディレクトリの `.cursor/mcp.json`
+
+## 出力例
+
+```
+CLIENT  SERVER      TRANSPORT  TOOLS  ~TOKENS  HINTS ro/destr/non-destr/none  WRITE-LIKE w/o destructiveHint  PLAINTEXT SECRETS
+custom  everything  stdio      13     1240     9/0/4/0                        0                               1
+custom  filesystem  stdio      14     2020     10/3/1/0                       0                               0
+```
+
+`HINTS` の4つの数字は、左から次の数です。
+1. `readOnlyHint: true` のツール
+2. `destructiveHint: true` が明示されたツール
+3. `destructiveHint: false` が明示されたツール
+4. どちらのヒントも無いツール
+
+## 制約（試作段階）
+
+- トークン量は「JSON バイト数 ÷ 4」による概算です。実際のトークナイザーで数えた値ではありません。また、クライアントによって送り方が違います。
+- 書き込み・削除系かどうかは名前だけで判定しています。見落としも誤検出もありえます。
+- 鍵の検出は、既知の鍵の形式と、変数名（`*_TOKEN` など）を使った簡易判定です。`${VAR}` 形式の参照やプレースホルダーは対象外にしています。値は先頭4文字と末尾2文字以外を伏せて表示します。
+- 旧方式の SSE（`type: "sse"`）への接続と OAuth 認証が必要なリモートサーバーには、まだ対応していません。
+- VS Code（`servers` キー）や Windsurf などの設定は、まだ読みません。
+
+## テスト
+
+```sh
+go test ./...
+```
+
+`--connect` のテストでは、テストバイナリ自身を偽の stdio MCP サーバーとして起動し、ページングとヒントの集計を確かめています。
