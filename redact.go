@@ -15,7 +15,7 @@ const redacted = "[redacted]"
 
 var (
 	// A value made only of references, e.g. "${TOKEN}" or "Bearer ${TOKEN}".
-	onlyRefs = regexp.MustCompile(`^(?i:(?:bearer|basic|token)\s+)?(?:\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\})+$`)
+	onlyRefs = regexp.MustCompile(`^(?i:(?:bearer|basic|token)\s+)?(?:\$\{(?:env:[A-Za-z_][A-Za-z0-9_]*|input:[A-Za-z0-9_.\-]+|[A-Za-z_][A-Za-z0-9_]*)\})+$`)
 	urlLike  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"']+`)
 
 	secretWord = `(?:key|token|secret|passw|pwd|credential|auth|cookie|session)`
@@ -181,4 +181,27 @@ func redactError(err error, s Server) string {
 		}
 	}
 	return redactTokens(msg)
+}
+
+// homeShortener returns a function that writes the home directory as "~", so
+// that output does not carry the user's account name.
+func homeShortener(home string) func(string) string {
+	home = strings.TrimRight(home, `/\\`)
+	if home == "" {
+		return func(v string) string { return v }
+	}
+	re := regexp.MustCompile(regexp.QuoteMeta(home) + `([^A-Za-z0-9._\-]|$)`)
+	return func(v string) string { return re.ReplaceAllString(v, "~$1") }
+}
+
+// mapStrings applies f to the fields of s that may hold a path; env and header
+// values are already redacted.
+func (s Server) mapStrings(f func(string) string) Server {
+	s.File, s.Scope, s.Command, s.URL = f(s.File), f(s.Scope), f(s.Command), f(s.URL)
+	args := make([]string, len(s.Args))
+	for i, a := range s.Args {
+		args[i] = f(a)
+	}
+	s.Args = args
+	return s
 }

@@ -1,5 +1,5 @@
 // Command mcphealth lists the MCP servers configured in local MCP clients
-// (Claude Desktop, Claude Code, Cursor) together with:
+// (Claude Desktop, Claude Code, Cursor, VS Code) together with:
 //   - tool count and a rough token estimate of their tool definitions (--connect)
 //   - whether write/delete-looking tools carry destructiveHint (--connect)
 //   - config values that look like plaintext credentials
@@ -62,13 +62,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	home, _ := os.UserHomeDir()
+	short := homeShortener(home)
+
 	var cands []candidate
 	if len(configs) > 0 {
 		for _, c := range configs {
 			cands = append(cands, candidate{Client: "custom", Path: c})
 		}
 	} else {
-		home, _ := os.UserHomeDir()
 		cwd, _ := os.Getwd()
 		cands = defaultCandidates(home, cwd)
 	}
@@ -86,10 +88,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if errors.Is(err, fs.ErrNotExist) && len(configs) == 0 {
 				continue
 			}
-			fmt.Fprintf(stderr, "warning: %v\n", err)
+			fmt.Fprintf(stderr, "warning: %s\n", short(err.Error()))
 			continue
 		}
-		readFiles = append(readFiles, c.Path)
+		readFiles = append(readFiles, short(c.Path))
 		for _, s := range servers {
 			rows = append(rows, Row{Server: s, Secrets: FindSecrets(s)})
 		}
@@ -102,7 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			tools, err := ListTools(ctx, target)
 			cancel()
 			if err != nil {
-				rows[i].ProbeErr = redactError(err, target)
+				rows[i].ProbeErr = short(redactError(err, target))
 				if len(missing) > 0 {
 					rows[i].ProbeErr += " (unset variables: " + strings.Join(missing, ", ") + ")"
 				}
@@ -113,10 +115,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// From here on rows are only printed.
+	for i := range rows {
+		rows[i].Server = redactServer(rows[i].Server).mapStrings(short)
+	}
+
 	if *asJSON {
-		for i := range rows {
-			rows[i].Server = redactServer(rows[i].Server)
-		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(map[string]any{
@@ -175,7 +179,7 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 	for _, r := range rows {
 		var lines []string
 		for _, f := range r.Secrets {
-			lines = append(lines, fmt.Sprintf("    secret?  %-28s %-36s %s", f.Where, f.Reason, f.Masked))
+			lines = append(lines, fmt.Sprintf("    secret?  %-28s %s", f.Where, f.Reason))
 		}
 		if r.Stats != nil && len(r.Stats.DestructiveNameNoHint) > 0 {
 			lines = append(lines, "    write-like tools without destructiveHint:true: "+strings.Join(r.Stats.DestructiveNameNoHint, ", "))

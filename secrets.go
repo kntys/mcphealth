@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// SecretFinding is a value in the config that looks like a literal credential.
+// SecretFinding locates a config value that looks like a literal credential.
+// It never carries the value or any part of it.
 type SecretFinding struct {
 	Where  string `json:"where"`  // e.g. env.GITHUB_TOKEN, args[3], headers.Authorization
 	Reason string `json:"reason"` // which rule matched
-	Masked string `json:"masked"` // never the full value
 }
 
 // Known token shapes. Kept deliberately small; this is a listing aid, not a scanner of record.
@@ -61,21 +61,14 @@ func isReference(v string) bool {
 	return false
 }
 
-func mask(v string) string {
-	r := []rune(v)
-	if len(r) <= 8 {
-		return strings.Repeat("*", len(r))
-	}
-	return string(r[:4]) + strings.Repeat("*", 6) + string(r[len(r)-2:]) + " (len " + strconv.Itoa(len(r)) + ")"
-}
-
-func matchPattern(v string) (string, string) {
+// matchPattern returns the name of the token shape found in v, or "".
+func matchPattern(v string) string {
 	for _, p := range tokenPatterns {
-		if m := p.re.FindString(v); m != "" {
-			return p.name, m
+		if p.re.MatchString(v) {
+			return p.name
 		}
 	}
-	return "", ""
+	return ""
 }
 
 // FindSecrets lists config values that look like plaintext credentials.
@@ -93,10 +86,10 @@ func FindSecrets(s Server) []SecretFinding {
 			if isReference(v) {
 				continue
 			}
-			if name, hit := matchPattern(v); name != "" {
-				out = append(out, SecretFinding{prefix + "." + k, name, mask(hit)})
+			if name := matchPattern(v); name != "" {
+				out = append(out, SecretFinding{prefix + "." + k, name})
 			} else if sensitiveName.MatchString(k) && len(v) >= 8 {
-				out = append(out, SecretFinding{prefix + "." + k, "sensitive-name-with-literal-value", mask(v)})
+				out = append(out, SecretFinding{prefix + "." + k, "sensitive-name-with-literal-value"})
 			}
 		}
 	}
@@ -108,24 +101,24 @@ func FindSecrets(s Server) []SecretFinding {
 			continue
 		}
 		where := "args[" + strconv.Itoa(i) + "]"
-		if name, hit := matchPattern(a); name != "" {
-			out = append(out, SecretFinding{where, name, mask(hit)})
+		if name := matchPattern(a); name != "" {
+			out = append(out, SecretFinding{where, name})
 			continue
 		}
 		// --api-key=VALUE / --token VALUE
 		if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, "-") && sensitiveName.MatchString(k) && !isReference(v) && len(v) >= 8 {
-			out = append(out, SecretFinding{where, "sensitive-flag-with-literal-value", mask(v)})
+			out = append(out, SecretFinding{where, "sensitive-flag-with-literal-value"})
 			continue
 		}
 		if i > 0 && strings.HasPrefix(s.Args[i-1], "-") && !strings.Contains(s.Args[i-1], "=") &&
 			sensitiveName.MatchString(s.Args[i-1]) && len(a) >= 8 && !strings.HasPrefix(a, "-") {
-			out = append(out, SecretFinding{where, "sensitive-flag-with-literal-value", mask(a)})
+			out = append(out, SecretFinding{where, "sensitive-flag-with-literal-value"})
 		}
 	}
 
 	if s.URL != "" {
-		if name, hit := matchPattern(s.URL); name != "" {
-			out = append(out, SecretFinding{"url", name, mask(hit)})
+		if name := matchPattern(s.URL); name != "" {
+			out = append(out, SecretFinding{"url", name})
 		} else if u, err := url.Parse(s.URL); err == nil {
 			q := u.Query()
 			keys := make([]string, 0, len(q))
@@ -136,7 +129,7 @@ func FindSecrets(s Server) []SecretFinding {
 			for _, k := range keys {
 				v := q.Get(k)
 				if sensitiveName.MatchString(k) && !isReference(v) && len(v) >= 8 {
-					out = append(out, SecretFinding{"url?" + k, "sensitive-query-param", mask(v)})
+					out = append(out, SecretFinding{"url?" + k, "sensitive-query-param"})
 				}
 			}
 		}

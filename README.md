@@ -29,13 +29,17 @@ go build -o mcphealth .
 
 ### `--json` の伏せ字
 
-`env` と `headers` に直接書かれた値と、URL のクエリの値は、鍵らしいかどうかに関わらず `[redacted]` にします。`args` と URL のパスは、鍵らしい部分だけを伏せます。`${VAR}` のような参照はそのまま出します。`args` などの判定は簡易的なものなので、出力を人に渡す前に目を通してください。
+`env` と `headers` に直接書かれた値と、URL のクエリの値は、鍵らしいかどうかに関わらず `[redacted]` にします。`args` と URL のパスは、鍵らしい部分だけを伏せます。`${VAR}` のような参照はそのまま出します。`args` などの判定は簡易的なものなので、出力を人に渡す前に目を通してください。ホームディレクトリは、表でも JSON でも `~` と表示します。
 
 ### 既定で読む設定ファイル
 
 - Claude Desktop: `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）、`%APPDATA%\Claude\...`（Windows）、`~/.config/Claude/...`（Linux）
 - Claude Code: `~/.claude.json`（トップレベルと `projects.<path>.mcpServers`）、カレントディレクトリの `.mcp.json`
 - Cursor: `~/.cursor/mcp.json`、カレントディレクトリの `.cursor/mcp.json`
+- VS Code: ユーザー設定の `Code/User/mcp.json`、カレントディレクトリの `.vscode/mcp.json`
+- GitHub Copilot: `~/.copilot/mcp-config.json`
+
+コメントと末尾のカンマがある JSON も読めます。
 
 ## 出力例
 
@@ -55,9 +59,11 @@ custom  filesystem  stdio      14     2020     10/3/1/0                       0 
 
 - トークン量は「JSON バイト数 ÷ 4」による概算です。実際のトークナイザーで数えた値ではありません。また、クライアントによって送り方が違います。
 - 書き込み・削除系かどうかは名前だけで判定しています。見落としも誤検出もありえます。
-- 鍵の検出は、既知の鍵の形式と、変数名（`*_TOKEN` など）を使った簡易判定です。`${VAR}` 形式の参照やプレースホルダーは対象外にしています。値は先頭4文字と末尾2文字以外を伏せて表示します。
+- 鍵の検出は、既知の鍵の形式と、変数名（`*_TOKEN` など）を使った簡易判定です。`${VAR}` 形式の参照やプレースホルダーは対象外にしています。場所と理由だけを示し、値は1文字も表示しません。
 - 旧方式の SSE（`type: "sse"`）への接続と OAuth 認証が必要なリモートサーバーには、まだ対応していません。
-- VS Code（`servers` キー）や Windsurf などの設定は、まだ読みません。
+- Claude Code のプラグインや claude.ai のコネクタとして追加したサーバーは、設定ファイルに書かれていないため一覧に出ません。
+- VS Code の `${input:...}` は値を尋ねる仕組みなので、`--connect` では展開しません。`envFile` も読みません。
+- VS Code の既定以外のプロファイルや Windsurf などの設定は、まだ読みません。`mcpServers` か `servers` キーの JSON なら `--config` で指定できます。
 
 ## テスト
 
