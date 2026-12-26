@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -41,6 +42,15 @@ func fakeProcess(mode string) {
 		<-sig
 		time.Sleep(50 * time.Millisecond)
 		_ = os.Remove(os.Getenv("MCPHEALTH_HEARTBEAT"))
+	case "echo": // repeats the credentials it was given
+		for _, a := range os.Args[1:] {
+			if _, v, ok := strings.Cut(a, "="); ok {
+				a = v
+			}
+			fmt.Fprintln(os.Stderr, "Error: rejected credential "+a)
+		}
+		fmt.Fprintln(os.Stderr, "Error: rejected credential "+os.Getenv("SOME_SETTING"))
+		os.Exit(1)
 	case "crash":
 		fmt.Fprintln(os.Stderr, "starting up")
 		fmt.Fprintln(os.Stderr, "Error: listen EADDRINUSE: address already in use 127.0.0.1:8120")
@@ -124,6 +134,75 @@ func TestConnectShowsServerError(t *testing.T) {
 		if strings.Contains(s, "LEAK") || strings.Contains(s, "at somewhere") {
 			t.Errorf("secret or stack trace shown:\n%s", s)
 		}
+	}
+}
+
+func TestConnectErrorHidesEchoedCredentials(t *testing.T) {
+	exe, _ := os.Executable()
+	for name, tc := range map[string]struct {
+		args    []string
+		setting string
+	}{
+		"flag=value": {args: []string{"--token=LEAKdemoValue"}},
+		"flag value": {args: []string{"--token", "LEAKdemoValue"}},
+		"url query":  {args: []string{"--url=https://user:LEAKpw@db.test/?k=LEAKq%2Fvalue"}},
+		"long env":   {setting: strings.Repeat("LEAK", 80)},
+	} {
+		cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"fake": map[string]any{
+			"command": exe, "args": tc.args,
+			"env": map[string]string{"MCPHEALTH_FAKE_MODE": "echo", "SOME_SETTING": tc.setting},
+		}}})
+		p := writeConfig(t, string(cfg))
+		for _, extra := range [][]string{nil, {"--json"}} {
+			var out, errOut bytes.Buffer
+			run(append([]string{"--config", p, "--connect"}, extra...), &out, &errOut)
+			if s := out.String(); strings.Contains(s, "LEAK") || !strings.Contains(s, "rejected credential") {
+				t.Errorf("%s %v:\n%s", name, extra, s)
+			}
+		}
+	}
+}
+
+func TestKnownSecrets(t *testing.T) {
+	got := knownSecrets(Server{
+		Args: []string{"--port=8080", "--token=abcdef", "-e", "NAME=plainval"},
+		Env:  map[string]string{"A": "longer-abcdef"},
+		URL:  "https://host.test/mcp?k=a%2Fbcdef",
+	})
+	for _, want := range []string{"abcdef", "plainval", "longer-abcdef", "a%2Fbcdef", "a/bcdef"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, no := range []string{"8080", "--port=8080", "host.test", "token", "--token", "NAME"} {
+		if slices.Contains(got, no) {
+			t.Errorf("%q is not a secret", no)
+		}
+	}
+	if !slices.IsSortedFunc(got, func(a, b string) int { return len(b) - len(a) }) {
+		t.Errorf("must be longest first: %q", got)
+	}
+}
+
+func TestInterruptDuringLastServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot send an interrupt to ourselves on Windows")
+	}
+	beat := filepath.Join(t.TempDir(), "beat")
+	p := fakeConfig(t, map[string]string{"MCPHEALTH_FAKE_MODE": "hang", "MCPHEALTH_HEARTBEAT": beat})
+	go func() {
+		for range 200 { // wait until the server runs, so the signal arrives mid-probe
+			if _, err := os.Stat(beat); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		self, _ := os.FindProcess(os.Getpid())
+		_ = self.Signal(os.Interrupt)
+	}()
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--config", p, "--connect", "--timeout", "10s"}, &out, &errOut); code != 130 {
+		t.Errorf("exit code %d, want 130", code)
 	}
 }
 

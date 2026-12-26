@@ -37,9 +37,9 @@ var (
 )
 
 // summary picks the lines most likely to explain a failure: those that mention
-// an error, or else the last ones. Secrets are hidden as far as they can be
-// recognised.
-func (t *tailBuffer) summary() []string {
+// an error, or else the last ones. secrets are hidden before anything is cut,
+// other credentials as far as they can be recognised.
+func (t *tailBuffer) summary(secrets []string) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.buf
@@ -51,7 +51,7 @@ func (t *tailBuffer) summary() []string {
 		}
 	}
 	var all, errs []string
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range strings.Split(hideKnown(string(b), secrets), "\n") {
 		l = strings.TrimSpace(ansi.ReplaceAllString(l, ""))
 		if l == "" {
 			continue

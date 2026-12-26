@@ -65,7 +65,7 @@ func ListTools(ctx context.Context, s Server) ([]Tool, error) {
 	tools, err := listTools(ctx, c)
 	c.close() // also waits, so that all of stderr has arrived
 	if sc, ok := c.(*stdioClient); ok && err != nil {
-		if lines := sc.stderr.summary(); len(lines) > 0 {
+		if lines := sc.stderr.summary(knownSecrets(s)); len(lines) > 0 {
 			err = fmt.Errorf("%w; server stderr: %s", err, strings.Join(lines, " | "))
 		}
 	}

@@ -105,14 +105,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		base, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		for i := range rows {
-			if base.Err() != nil {
-				fmt.Fprintln(stderr, "interrupted")
-				return 130
-			}
 			ctx, cancel := context.WithTimeout(base, *timeout)
 			target, missing := expandServer(rows[i].Server, os.LookupEnv)
 			tools, err := ListTools(ctx, target)
 			cancel()
+			if base.Err() != nil {
+				fmt.Fprintln(stderr, "interrupted")
+				return 130
+			}
 			if err != nil {
 				rows[i].ProbeErr = short(redactError(err, target))
 				if len(missing) > 0 {

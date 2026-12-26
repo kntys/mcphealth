@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"errors"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -162,25 +165,72 @@ func redactError(err error, s Server) string {
 	if errors.As(err, &ue) {
 		msg = strings.ReplaceAll(msg, ue.Error(), ue.Op+": "+ue.Err.Error())
 	}
-	for _, m := range []map[string]string{s.Env, s.Headers} {
-		for _, v := range m {
-			for _, part := range append(strings.Fields(v), v) {
-				if len(part) >= 6 {
-					msg = strings.ReplaceAll(msg, part, redacted)
-				}
+	return redactTokens(hideKnown(msg, knownSecrets(s)))
+}
+
+func hideKnown(msg string, secrets []string) string {
+	for _, v := range secrets {
+		msg = strings.ReplaceAll(msg, v, redacted)
+	}
+	return msg
+}
+
+var argDelims = regexp.MustCompile(`[=\s/?&@#:"']+`)
+
+// knownSecrets lists the values of an expanded server that redactServer would
+// hide, longest first, so that they can be removed from text a server echoes.
+// Very short values are left out: replacing them would garble the message.
+func knownSecrets(s Server) []string {
+	seen := map[string]bool{}
+	add := func(v string) {
+		if len(v) >= 4 {
+			seen[v] = true
+		}
+	}
+	// addHidden adds the pieces of raw that no longer appear once redacted.
+	addHidden := func(raw, shown string) {
+		if raw == shown {
+			return
+		}
+		visible := map[string]bool{}
+		for _, p := range argDelims.Split(shown, -1) {
+			visible[p] = true
+		}
+		add(raw)
+		for _, p := range argDelims.Split(raw, -1) {
+			if visible[p] {
+				continue
+			}
+			add(p)
+			if dec, err := url.QueryUnescape(p); err == nil {
+				add(dec)
 			}
 		}
 	}
-	for i, a := range s.Args {
-		prev := ""
-		if i > 0 {
-			prev = s.Args[i-1]
-		}
-		if len(a) >= 6 && redactArg(prev, a) != a {
-			msg = strings.ReplaceAll(msg, a, redacted)
+
+	for _, m := range []map[string]string{s.Env, s.Headers} {
+		for _, v := range m {
+			add(v)
+			for _, part := range strings.Fields(v) {
+				add(part)
+			}
 		}
 	}
-	return redactTokens(msg)
+	shown := redactServer(s)
+	for i, a := range s.Args {
+		// The value as a whole, in case it contains a delimiter.
+		if _, v, ok := strings.Cut(a, "="); ok && !strings.Contains(shown.Args[i], v) {
+			add(v)
+		}
+		addHidden(a, shown.Args[i])
+	}
+	addHidden(s.URL, shown.URL)
+
+	out := slices.Collect(maps.Keys(seen))
+	slices.SortFunc(out, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
+	})
+	return out
 }
 
 // homeShortener returns a function that writes the home directory as "~", so
