@@ -1,4 +1,4 @@
-# mcphealth（試作 v0.1.0）
+# mcphealth
 
 MCPクライアントの設定ファイルを読み、接続しているMCPサーバーごとに次の項目を**一覧にする** Go 製の単一バイナリCLIです。外部への依存はなく、標準ライブラリだけで書いています。
 
@@ -13,11 +13,41 @@ MCPクライアントの設定ファイルを読み、接続しているMCPサ�
 
 > この出力はレビューのための一覧です。安全性を保証・判定するものではありません。列が空でも、そのサーバーが安全だという意味にはなりません。
 
+## 導入
+
+### macOS / Linux
+
+お使いの環境に合う名前を選び、ダウンロードして展開します。
+
+| 環境 | ファイル名 |
+|---|---|
+| Mac（Apple シリコン） | `mcphealth-darwin-arm64` |
+| Mac（Intel） | `mcphealth-darwin-amd64` |
+| Linux（x86-64） | `mcphealth-linux-amd64` |
+| Linux（ARM64） | `mcphealth-linux-arm64` |
+
+```sh
+name=mcphealth-darwin-arm64
+curl -fLO "https://github.com/kntys/mcphealth/releases/latest/download/$name.tar.gz"
+tar -xzf "$name.tar.gz" mcphealth
+./mcphealth
+```
+
+バイナリには Apple の公証を付けていません。ブラウザでダウンロードすると macOS が起動を止めることがあります。その場合は、上のように `curl` で取り直すか、`checksums.txt` で中身を確かめたうえで `xattr -d com.apple.quarantine mcphealth` を実行してください。
+
+### Windows
+
+[リリースページ](https://github.com/kntys/mcphealth/releases/latest)から `mcphealth-windows-amd64.zip`（ARM 版 Windows は `arm64`）をダウンロードして展開し、PowerShell で `.\mcphealth.exe` を実行します。
+
+### Go がある場合
+
+```sh
+go install github.com/kntys/mcphealth@latest
+```
+
 ## 使い方
 
 ```sh
-go build -o mcphealth .
-
 ./mcphealth                      # 既定の場所の設定ファイルを読む（サーバーは起動しない）
 ./mcphealth --connect            # 各サーバーに接続して tools/list を読む
 ./mcphealth --config path/to/mcp.json --json
@@ -55,7 +85,7 @@ custom  filesystem  stdio      14     2020     10/3/1/0                       0/
 3. `destructiveHint: false` が明示されたツール
 4. どちらのヒントも無いツール
 
-## 制約（試作段階）
+## 制約
 
 - トークン量は「JSON バイト数 ÷ 4」による概算です。実際のトークナイザーで数えた値ではありません。また、クライアントによって送り方が違います。
 - 書き込み・削除系かどうかは名前だけで判定しています。`image_place` や `undo` のように、判定語に無い名前は見落とします。誤検出もあります。主な目安には、どちらのヒントも無いツールの数（`HINTS` の4番目）を使ってください。
@@ -72,3 +102,9 @@ go test ./...
 ```
 
 `--connect` のテストでは、テストバイナリ自身を偽の stdio MCP サーバーとして起動し、ページングとヒントの集計を確かめています。
+
+`scripts/build-release.sh v0.2.0` で配布用のファイルを `dist/` に作れます。`v` で始まるタグを push すると、GitHub Actions が同じものを作り、下書きのリリースに添付します。
+
+## ライセンス
+
+[MIT](LICENSE)
