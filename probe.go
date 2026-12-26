@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 const protocolVersion = "2025-06-18"
@@ -58,9 +59,18 @@ func ListTools(ctx context.Context, s Server) ([]Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer c.close()
+	tools, err := listTools(ctx, c)
+	c.close() // also waits, so that all of stderr has arrived
+	if sc, ok := c.(*stdioClient); ok && err != nil {
+		if lines := sc.stderr.summary(); len(lines) > 0 {
+			err = fmt.Errorf("%w; server stderr: %s", err, strings.Join(lines, " | "))
+		}
+	}
+	return tools, err
+}
 
-	_, err = c.call(ctx, "initialize", map[string]any{
+func listTools(ctx context.Context, c rpcClient) ([]Tool, error) {
+	_, err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "mcphealth", "version": version},
@@ -105,6 +115,7 @@ type stdioClient struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	lines  chan []byte
+	stderr *tailBuffer
 	nextID int
 }
 
@@ -114,7 +125,12 @@ func newStdioClient(ctx context.Context, s Server) (*stdioClient, error) {
 	for k, v := range s.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	cmd.Stderr = io.Discard
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
+	startInGroup(cmd)
+	cmd.Cancel = func() error { return killTree(cmd) }
+	// Do not wait forever for a stray child that still holds stderr open.
+	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -126,7 +142,7 @@ func newStdioClient(ctx context.Context, s Server) (*stdioClient, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &stdioClient{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16)}
+	c := &stdioClient{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), stderr: stderr}
 	go func() {
 		defer close(c.lines)
 		sc := bufio.NewScanner(stdout)
@@ -187,7 +203,7 @@ func (c *stdioClient) call(ctx context.Context, method string, params any) (json
 func (c *stdioClient) close() {
 	_ = c.stdin.Close()
 	if c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
+		_ = killTree(c.cmd)
 	}
 	_ = c.cmd.Wait()
 }

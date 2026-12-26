@@ -11,11 +11,12 @@ type ToolStats struct {
 	Tools     int `json:"tools"`
 	EstTokens int `json:"est_tokens"` // rough: JSON bytes / 4, not a real tokenizer
 
-	ReadOnly              int      `json:"read_only"`                // readOnlyHint: true
-	DestructiveTrue       int      `json:"destructive_true"`         // destructiveHint: true (explicit)
-	DestructiveFalse      int      `json:"destructive_false"`        // destructiveHint: false (explicit)
-	NoHint                int      `json:"no_hint"`                  // neither readOnlyHint:true nor destructiveHint set
-	DestructiveNameNoHint []string `json:"destructive_name_no_hint"` // name looks like a write/delete but destructiveHint is not true
+	ReadOnly                 int      `json:"read_only"`                   // readOnlyHint: true
+	DestructiveTrue          int      `json:"destructive_true"`            // destructiveHint: true (explicit)
+	DestructiveFalse         int      `json:"destructive_false"`           // destructiveHint: false (explicit)
+	NoHint                   int      `json:"no_hint"`                     // neither readOnlyHint:true nor destructiveHint set
+	DestructiveNameNoHint    []string `json:"destructive_name_no_hint"`    // name looks like a write/delete and there is no hint
+	DestructiveNameHintFalse []string `json:"destructive_name_hint_false"` // same, but the author set destructiveHint: false
 }
 
 // Verbs that suggest a tool changes or removes something. Name-based only:
@@ -25,21 +26,50 @@ var destructiveVerbs = map[string]bool{}
 func init() {
 	for _, v := range strings.Fields(`delete del remove rm drop destroy purge truncate wipe kill terminate
 		reset overwrite revoke uninstall erase clear merge push deploy exec execute run shell
-		write update edit patch put set move rename send post transfer pay cancel archive close`) {
+		write update edit patch put set move rename send post transfer pay cancel archive close
+		add create insert save copy duplicate replace apply import upload install publish modify change
+		trash tidy`) {
 		destructiveVerbs[v] = true
 	}
+	for _, v := range strings.Fields(`list get read fetch count describe show view query`) {
+		readVerbs[v] = true
+	}
+}
+
+// A name that starts with one of these, such as get_merge_requests or
+// dataMerge_listFields, reads something even if a later word looks like a write.
+var readVerbs = map[string]bool{}
+
+// Words that keep readVerbs from excusing a name: get_or_create, read_and_delete.
+var alwaysWrite = map[string]bool{
+	"and": true, "or": true, "delete": true, "remove": true, "destroy": true, "purge": true,
+	"wipe": true, "erase": true, "overwrite": true, "replace": true,
 }
 
 // splitWords turns "deleteFile", "delete_file", "repo.delete-file" into lowercase words.
 var wordRe = regexp.MustCompile(`[A-Z]+[a-z0-9]*|[a-z0-9]+`)
 
 func looksDestructive(name string) bool {
+	write, strong := false, false
 	for _, w := range wordRe.FindAllString(name, -1) {
-		if destructiveVerbs[strings.ToLower(w)] {
-			return true
-		}
+		w = strings.ToLower(w)
+		write = write || destructiveVerbs[w]
+		strong = strong || alwaysWrite[w]
 	}
-	return false
+	return write && (strong || !startsWithRead(name))
+}
+
+// startsWithRead looks at the first word of the name and, for names such as
+// group_verbNoun, at the first word of the last part.
+func startsWithRead(name string) bool {
+	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("_-./:", r) })
+	if len(parts) == 0 {
+		return false
+	}
+	first := wordRe.FindAllString(parts[0], -1)
+	last := wordRe.FindAllString(parts[len(parts)-1], -1)
+	return len(first) > 0 && readVerbs[strings.ToLower(first[0])] ||
+		len(last) > 1 && readVerbs[strings.ToLower(last[0])]
 }
 
 // EstimateTokens approximates how many tokens a tool definition adds to the context.
@@ -54,7 +84,7 @@ func EstimateTokens(t Tool) int {
 }
 
 func Analyze(tools []Tool) ToolStats {
-	st := ToolStats{Tools: len(tools), DestructiveNameNoHint: []string{}}
+	st := ToolStats{Tools: len(tools), DestructiveNameNoHint: []string{}, DestructiveNameHintFalse: []string{}}
 	for _, t := range tools {
 		st.EstTokens += EstimateTokens(t)
 		var ro, dh *bool
@@ -73,7 +103,11 @@ func Analyze(tools []Tool) ToolStats {
 			st.NoHint++
 		}
 		if !readOnly && !(dh != nil && *dh) && looksDestructive(t.Name) {
-			st.DestructiveNameNoHint = append(st.DestructiveNameNoHint, t.Name)
+			if dh == nil {
+				st.DestructiveNameNoHint = append(st.DestructiveNameNoHint, t.Name)
+			} else {
+				st.DestructiveNameHintFalse = append(st.DestructiveNameHintFalse, t.Name)
+			}
 		}
 	}
 	return st

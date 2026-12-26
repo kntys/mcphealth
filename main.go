@@ -17,8 +17,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 )
@@ -98,8 +100,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *connect {
+		// Servers run in their own process groups, so Ctrl-C does not reach them:
+		// catch it here and let the cancelled context stop them.
+		base, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		for i := range rows {
-			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+			if base.Err() != nil {
+				fmt.Fprintln(stderr, "interrupted")
+				return 130
+			}
+			ctx, cancel := context.WithTimeout(base, *timeout)
 			target, missing := expandServer(rows[i].Server, os.LookupEnv)
 			tools, err := ListTools(ctx, target)
 			cancel()
@@ -146,7 +156,7 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 	fmt.Fprintln(w)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CLIENT\tSERVER\tTRANSPORT\tTOOLS\t~TOKENS\tHINTS ro/destr/non-destr/none\tWRITE-LIKE w/o destructiveHint\tPLAINTEXT SECRETS")
+	fmt.Fprintln(tw, "CLIENT\tSERVER\tTRANSPORT\tTOOLS\t~TOKENS\tHINTS ro/destr/non-destr/none\tWRITE-LIKE no-hint/non-destr\tPLAINTEXT SECRETS")
 	totalTools, totalTokens := 0, 0
 	for _, r := range rows {
 		name := r.Name
@@ -158,7 +168,7 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 			s := r.Stats
 			tools, tokens = strconv.Itoa(s.Tools), strconv.Itoa(s.EstTokens)
 			hints = fmt.Sprintf("%d/%d/%d/%d", s.ReadOnly, s.DestructiveTrue, s.DestructiveFalse, s.NoHint)
-			write = strconv.Itoa(len(s.DestructiveNameNoHint))
+			write = fmt.Sprintf("%d/%d", len(s.DestructiveNameNoHint), len(s.DestructiveNameHintFalse))
 			totalTools += s.Tools
 			totalTokens += s.EstTokens
 		} else if r.ProbeErr != "" {
@@ -182,7 +192,10 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 			lines = append(lines, fmt.Sprintf("    secret?  %-28s %s", f.Where, f.Reason))
 		}
 		if r.Stats != nil && len(r.Stats.DestructiveNameNoHint) > 0 {
-			lines = append(lines, "    write-like tools without destructiveHint:true: "+strings.Join(r.Stats.DestructiveNameNoHint, ", "))
+			lines = append(lines, "    write-like tools without any hint: "+strings.Join(r.Stats.DestructiveNameNoHint, ", "))
+		}
+		if r.Stats != nil && len(r.Stats.DestructiveNameHintFalse) > 0 {
+			lines = append(lines, "    write-like tools marked non-destructive by their author: "+strings.Join(r.Stats.DestructiveNameHintFalse, ", "))
 		}
 		if r.ProbeErr != "" {
 			lines = append(lines, "    connect error: "+r.ProbeErr)

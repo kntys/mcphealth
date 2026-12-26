@@ -17,6 +17,10 @@ func TestMain(m *testing.M) {
 		fakeServer()
 		os.Exit(0)
 	}
+	if mode := os.Getenv("MCPHEALTH_FAKE_MODE"); mode != "" {
+		fakeProcess(mode)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -117,6 +121,10 @@ func TestLooksDestructive(t *testing.T) {
 	for name, want := range map[string]bool{
 		"delete_file": true, "deleteFile": true, "DropTable": true, "repo.push": true,
 		"runtime_info": false, "read_file": false, "list_issues": false, "clearly_named": false,
+		// names seen on real servers
+		"mail_tidy_approved": true, "mail_copy_approved": true, "document_save": true, "grep_replace": true,
+		"page_add": true, "effect_applyDropShadow": true, "dataMerge_listFields": false, "get_merge_requests": false,
+		"get_or_create_user": true, "search_replace": true, "delete_list": true, "read_and_archive": true,
 	} {
 		if got := looksDestructive(name); got != want {
 			t.Errorf("looksDestructive(%q)=%v want %v", name, got, want)

@@ -9,7 +9,7 @@ MCPクライアントの設定ファイルを読み、接続しているMCPサ�
 | ツール数 | `tools/list` | `--connect` を付けたとき |
 | ツール定義のトークン量の目安 | `tools/list` の JSON バイト数 ÷ 4 | `--connect` を付けたとき |
 | `readOnlyHint` / `destructiveHint` の付き方 | `tools/list` の annotations | `--connect` を付けたとき |
-| 名前が書き込み・削除系に見えるのに `destructiveHint: true` が無いツール | ツール名を単語に分けて照合 | `--connect` を付けたとき |
+| 名前が書き込み・削除系に見えるのに `destructiveHint: true` が無いツール（ヒントなしと、作者が非破壊的と明記したものを分けて数える） | ツール名を単語に分けて照合 | `--connect` を付けたとき |
 
 > この出力はレビューのための一覧です。安全性を保証・判定するものではありません。列が空でも、そのサーバーが安全だという意味にはなりません。
 
@@ -23,7 +23,7 @@ go build -o mcphealth .
 ./mcphealth --config path/to/mcp.json --json
 ```
 
-`--connect` は、設定に書かれた stdio コマンドを**実際に起動**し、URL にもリクエストを送ります。起動したプロセスは一覧を取ったあと終了させます。
+`--connect` は、設定に書かれた stdio コマンドを**実際に起動**し、URL にもリクエストを送ります。起動したプロセスは、`npx` などが起動した子プロセスも含めて、一覧を取ったあと終了させます。接続に失敗したときは、サーバーのエラー出力から原因らしい行を表示します。鍵らしい部分は伏せますが、簡易的な判定です。
 
 接続時には、`command`・`args`・`env`・`url`・`headers` に書かれた `${VAR}`、`${VAR:-既定値}`、`${env:VAR}` を環境変数の値に置き換えます。未設定で既定値も無い変数は書かれたまま渡し、接続に失敗したときに変数名を表示します。`ANTHROPIC_API_KEY` や `NPM_TOKEN` など一部の認証情報は、リモートサーバーの `url` と `headers` では空として扱い、送りません。
 
@@ -44,9 +44,9 @@ go build -o mcphealth .
 ## 出力例
 
 ```
-CLIENT  SERVER      TRANSPORT  TOOLS  ~TOKENS  HINTS ro/destr/non-destr/none  WRITE-LIKE w/o destructiveHint  PLAINTEXT SECRETS
-custom  everything  stdio      13     1240     9/0/4/0                        0                               1
-custom  filesystem  stdio      14     2020     10/3/1/0                       0                               0
+CLIENT  SERVER      TRANSPORT  TOOLS  ~TOKENS  HINTS ro/destr/non-destr/none  WRITE-LIKE no-hint/non-destr  PLAINTEXT SECRETS
+custom  everything  stdio      13     1240     9/0/4/0                        0/0                           1
+custom  filesystem  stdio      14     2020     10/3/1/0                       0/1                           0
 ```
 
 `HINTS` の4つの数字は、左から次の数です。
