@@ -17,6 +17,9 @@ import (
 
 const protocolVersion = "2025-06-18"
 
+// stopGrace is how long a server may take to clean up after it is asked to stop.
+const stopGrace = time.Second
+
 // Tool is the subset of an MCP tool definition this CLI looks at.
 type Tool struct {
 	Name        string          `json:"name"`
@@ -202,10 +205,18 @@ func (c *stdioClient) call(ctx context.Context, method string, params any) (json
 
 func (c *stdioClient) close() {
 	_ = c.stdin.Close()
-	if c.cmd.Process != nil {
-		_ = killTree(c.cmd)
+	askToStop(c.cmd)
+	done := make(chan struct{})
+	go func() {
+		_ = c.cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(stopGrace):
 	}
-	_ = c.cmd.Wait()
+	_ = killTree(c.cmd) // whatever is left of the group
+	<-done
 }
 
 // ---- Streamable HTTP ----

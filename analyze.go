@@ -59,17 +59,19 @@ func looksDestructive(name string) bool {
 	return write && (strong || !startsWithRead(name))
 }
 
-// startsWithRead looks at the first word of the name and, for names such as
-// group_verbNoun, at the first word of the last part.
+// startsWithRead looks at the word that acts as the verb: the first word of the
+// name, or of its last part when that part has several words of its own
+// (dataMerge_listFields reads, list_applyToParagraph does not).
 func startsWithRead(name string) bool {
 	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("_-./:", r) })
 	if len(parts) == 0 {
 		return false
 	}
-	first := wordRe.FindAllString(parts[0], -1)
-	last := wordRe.FindAllString(parts[len(parts)-1], -1)
-	return len(first) > 0 && readVerbs[strings.ToLower(first[0])] ||
-		len(last) > 1 && readVerbs[strings.ToLower(last[0])]
+	words := wordRe.FindAllString(parts[len(parts)-1], -1)
+	if len(words) < 2 {
+		words = wordRe.FindAllString(parts[0], -1)
+	}
+	return len(words) > 0 && readVerbs[strings.ToLower(words[0])]
 }
 
 // EstimateTokens approximates how many tokens a tool definition adds to the context.

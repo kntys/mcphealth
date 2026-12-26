@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -31,6 +34,13 @@ func fakeProcess(mode string) {
 			fakeServer()
 		}
 		time.Sleep(20 * time.Second)
+	case "tidy": // removes its temp directory when asked to stop
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM)
+		go fakeServer()
+		<-sig
+		time.Sleep(50 * time.Millisecond)
+		_ = os.Remove(os.Getenv("MCPHEALTH_HEARTBEAT"))
 	case "crash":
 		fmt.Fprintln(os.Stderr, "starting up")
 		fmt.Fprintln(os.Stderr, "Error: listen EADDRINUSE: address already in use 127.0.0.1:8120")
@@ -78,6 +88,27 @@ func TestConnectStopsChildProcesses(t *testing.T) {
 				t.Error("child process is still running")
 			}
 		})
+	}
+}
+
+func TestConnectLetsServerCleanUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM on Windows")
+	}
+	tmp := filepath.Join(t.TempDir(), "tmp")
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := fakeConfig(t, map[string]string{
+		"MCPHEALTH_FAKE_MODE": "tidy", "MCPHEALTH_HEARTBEAT": tmp,
+	})
+	var out, errOut bytes.Buffer
+	run([]string{"--config", p, "--connect"}, &out, &errOut)
+	if !strings.Contains(out.String(), "Total: 4 tools") {
+		t.Fatalf("probe failed:\n%s", out.String())
+	}
+	if _, err := os.Stat(tmp); err == nil {
+		t.Error("server was killed before it could clean up")
 	}
 }
 

@@ -123,7 +123,7 @@ func TestLooksDestructive(t *testing.T) {
 		"runtime_info": false, "read_file": false, "list_issues": false, "clearly_named": false,
 		// names seen on real servers
 		"mail_tidy_approved": true, "mail_copy_approved": true, "document_save": true, "grep_replace": true,
-		"page_add": true, "effect_applyDropShadow": true, "dataMerge_listFields": false, "get_merge_requests": false,
+		"page_add": true, "list_applyToParagraph": true, "list_deploy_keys": false, "effect_applyDropShadow": true, "dataMerge_listFields": false, "get_merge_requests": false,
 		"get_or_create_user": true, "search_replace": true, "delete_list": true, "read_and_archive": true,
 	} {
 		if got := looksDestructive(name); got != want {

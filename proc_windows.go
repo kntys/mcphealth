@@ -7,6 +7,10 @@ import (
 
 func startInGroup(*exec.Cmd) {}
 
+// askToStop does nothing: console programs on Windows have no SIGTERM. They
+// still see the end of stdin.
+func askToStop(*exec.Cmd) {}
+
 func killTree(cmd *exec.Cmd) error {
 	if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run(); err != nil {
 		return cmd.Process.Kill()
