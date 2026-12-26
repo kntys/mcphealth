@@ -206,6 +206,7 @@ func (c *stdioClient) call(ctx context.Context, method string, params any) (json
 func (c *stdioClient) close() {
 	_ = c.stdin.Close()
 	askToStop(c.cmd)
+	deadline := time.Now().Add(stopGrace)
 	done := make(chan struct{})
 	go func() {
 		_ = c.cmd.Wait()
@@ -214,6 +215,10 @@ func (c *stdioClient) close() {
 	select {
 	case <-done:
 	case <-time.After(stopGrace):
+	}
+	// The launcher may be gone while a child is still cleaning up.
+	for treeAlive(c.cmd) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
 	}
 	_ = killTree(c.cmd) // whatever is left of the group
 	<-done

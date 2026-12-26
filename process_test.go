@@ -24,6 +24,11 @@ func fakeProcess(mode string) {
 		cmd.Env = append(os.Environ(), "MCPHEALTH_FAKE_MODE="+os.Getenv("MCPHEALTH_FAKE_CHILD"))
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		_ = cmd.Run()
+	case "detached": // exits at once on SIGTERM; its child is slower and does not share stderr
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "MCPHEALTH_FAKE_MODE=tidy")
+		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+		_ = cmd.Run()
 	case "server", "hang": // ignores the end of stdin, like a server that also listens on a port
 		go func() {
 			for i := 0; ; i++ {
@@ -40,7 +45,7 @@ func fakeProcess(mode string) {
 		signal.Notify(sig, syscall.SIGTERM)
 		go fakeServer()
 		<-sig
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		_ = os.Remove(os.Getenv("MCPHEALTH_HEARTBEAT"))
 	case "echo": // repeats the credentials it was given
 		for _, a := range os.Args[1:] {
@@ -105,20 +110,20 @@ func TestConnectLetsServerCleanUp(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM on Windows")
 	}
-	tmp := filepath.Join(t.TempDir(), "tmp")
-	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := fakeConfig(t, map[string]string{
-		"MCPHEALTH_FAKE_MODE": "tidy", "MCPHEALTH_HEARTBEAT": tmp,
-	})
-	var out, errOut bytes.Buffer
-	run([]string{"--config", p, "--connect"}, &out, &errOut)
-	if !strings.Contains(out.String(), "Total: 4 tools") {
-		t.Fatalf("probe failed:\n%s", out.String())
-	}
-	if _, err := os.Stat(tmp); err == nil {
-		t.Error("server was killed before it could clean up")
+	for _, mode := range []string{"tidy", "detached"} {
+		tmp := filepath.Join(t.TempDir(), "tmp")
+		if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := fakeConfig(t, map[string]string{"MCPHEALTH_FAKE_MODE": mode, "MCPHEALTH_HEARTBEAT": tmp})
+		var out, errOut bytes.Buffer
+		run([]string{"--config", p, "--connect"}, &out, &errOut)
+		if !strings.Contains(out.String(), "Total: 4 tools") {
+			t.Fatalf("%s: probe failed:\n%s", mode, out.String())
+		}
+		if _, err := os.Stat(tmp); err == nil {
+			t.Errorf("%s: server was killed before it could clean up", mode)
+		}
 	}
 }
 
