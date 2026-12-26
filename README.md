@@ -25,6 +25,12 @@ go build -o mcphealth .
 
 `--connect` は、設定に書かれた stdio コマンドを**実際に起動**し、URL にもリクエストを送ります。起動したプロセスは一覧を取ったあと終了させます。
 
+接続時には、`command`・`args`・`env`・`url`・`headers` に書かれた `${VAR}`、`${VAR:-既定値}`、`${env:VAR}` を環境変数の値に置き換えます。未設定で既定値も無い変数は書かれたまま渡し、接続に失敗したときに変数名を表示します。`ANTHROPIC_API_KEY` や `NPM_TOKEN` など一部の認証情報は、リモートサーバーの `url` と `headers` では空として扱い、送りません。
+
+### `--json` の伏せ字
+
+`env` と `headers` に直接書かれた値と、URL のクエリの値は、鍵らしいかどうかに関わらず `[redacted]` にします。`args` と URL のパスは、鍵らしい部分だけを伏せます。`${VAR}` のような参照はそのまま出します。`args` などの判定は簡易的なものなので、出力を人に渡す前に目を通してください。
+
 ### 既定で読む設定ファイル
 
 - Claude Desktop: `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）、`%APPDATA%\Claude\...`（Windows）、`~/.config/Claude/...`（Linux）

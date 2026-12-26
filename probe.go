@@ -215,7 +215,7 @@ func (c *httpClient) post(ctx context.Context, msg map[string]any) (*http.Respon
 		req.Header.Set("Mcp-Session-Id", c.sessionID)
 	}
 	for k, v := range c.headers {
-		req.Header.Set(k, os.ExpandEnv(v))
+		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

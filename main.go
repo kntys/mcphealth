@@ -98,10 +98,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *connect {
 		for i := range rows {
 			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-			tools, err := ListTools(ctx, rows[i].Server)
+			target, missing := expandServer(rows[i].Server, os.LookupEnv)
+			tools, err := ListTools(ctx, target)
 			cancel()
 			if err != nil {
-				rows[i].ProbeErr = err.Error()
+				rows[i].ProbeErr = redactError(err, target)
+				if len(missing) > 0 {
+					rows[i].ProbeErr += " (unset variables: " + strings.Join(missing, ", ") + ")"
+				}
 				continue
 			}
 			st := Analyze(tools)
@@ -110,6 +114,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *asJSON {
+		for i := range rows {
+			rows[i].Server = redactServer(rows[i].Server)
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(map[string]any{
