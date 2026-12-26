@@ -1,5 +1,5 @@
 // Command mcphealth lists the MCP servers configured in local MCP clients
-// (Claude Desktop, Claude Code, Cursor) together with:
+// (Claude Desktop, Claude Code, Cursor, VS Code) together with:
 //   - tool count and a rough token estimate of their tool definitions (--connect)
 //   - whether write/delete-looking tools carry destructiveHint (--connect)
 //   - config values that look like plaintext credentials
@@ -17,8 +17,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 )
@@ -62,13 +64,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	home, _ := os.UserHomeDir()
+	short := homeShortener(home)
+
 	var cands []candidate
 	if len(configs) > 0 {
 		for _, c := range configs {
 			cands = append(cands, candidate{Client: "custom", Path: c})
 		}
 	} else {
-		home, _ := os.UserHomeDir()
 		cwd, _ := os.Getwd()
 		cands = defaultCandidates(home, cwd)
 	}
@@ -86,27 +90,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if errors.Is(err, fs.ErrNotExist) && len(configs) == 0 {
 				continue
 			}
-			fmt.Fprintf(stderr, "warning: %v\n", err)
+			fmt.Fprintf(stderr, "warning: %s\n", short(err.Error()))
 			continue
 		}
-		readFiles = append(readFiles, c.Path)
+		readFiles = append(readFiles, short(c.Path))
 		for _, s := range servers {
 			rows = append(rows, Row{Server: s, Secrets: FindSecrets(s)})
 		}
 	}
 
 	if *connect {
+		// Servers run in their own process groups, so Ctrl-C does not reach them:
+		// catch it here and let the cancelled context stop them.
+		base, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		for i := range rows {
-			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-			tools, err := ListTools(ctx, rows[i].Server)
+			ctx, cancel := context.WithTimeout(base, *timeout)
+			target, missing := expandServer(rows[i].Server, os.LookupEnv)
+			tools, err := ListTools(ctx, target)
 			cancel()
+			if base.Err() != nil {
+				fmt.Fprintln(stderr, "interrupted")
+				return 130
+			}
 			if err != nil {
-				rows[i].ProbeErr = err.Error()
+				rows[i].ProbeErr = short(redactError(err, target))
+				if len(missing) > 0 {
+					rows[i].ProbeErr += " (unset variables: " + strings.Join(missing, ", ") + ")"
+				}
 				continue
 			}
 			st := Analyze(tools)
 			rows[i].Stats = &st
 		}
+	}
+
+	// From here on rows are only printed.
+	for i := range rows {
+		rows[i].Server = redactServer(rows[i].Server).mapStrings(short)
 	}
 
 	if *asJSON {
@@ -135,7 +156,7 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 	fmt.Fprintln(w)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CLIENT\tSERVER\tTRANSPORT\tTOOLS\t~TOKENS\tHINTS ro/destr/non-destr/none\tWRITE-LIKE w/o destructiveHint\tPLAINTEXT SECRETS")
+	fmt.Fprintln(tw, "CLIENT\tSERVER\tTRANSPORT\tTOOLS\t~TOKENS\tHINTS ro/destr/non-destr/none\tWRITE-LIKE no-hint/non-destr\tPLAINTEXT SECRETS")
 	totalTools, totalTokens := 0, 0
 	for _, r := range rows {
 		name := r.Name
@@ -147,7 +168,7 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 			s := r.Stats
 			tools, tokens = strconv.Itoa(s.Tools), strconv.Itoa(s.EstTokens)
 			hints = fmt.Sprintf("%d/%d/%d/%d", s.ReadOnly, s.DestructiveTrue, s.DestructiveFalse, s.NoHint)
-			write = strconv.Itoa(len(s.DestructiveNameNoHint))
+			write = fmt.Sprintf("%d/%d", len(s.DestructiveNameNoHint), len(s.DestructiveNameHintFalse))
 			totalTools += s.Tools
 			totalTokens += s.EstTokens
 		} else if r.ProbeErr != "" {
@@ -168,10 +189,13 @@ func printTable(w io.Writer, rows []Row, files []string, connected bool) {
 	for _, r := range rows {
 		var lines []string
 		for _, f := range r.Secrets {
-			lines = append(lines, fmt.Sprintf("    secret?  %-28s %-36s %s", f.Where, f.Reason, f.Masked))
+			lines = append(lines, fmt.Sprintf("    secret?  %-28s %s", f.Where, f.Reason))
 		}
 		if r.Stats != nil && len(r.Stats.DestructiveNameNoHint) > 0 {
-			lines = append(lines, "    write-like tools without destructiveHint:true: "+strings.Join(r.Stats.DestructiveNameNoHint, ", "))
+			lines = append(lines, "    write-like tools without any hint: "+strings.Join(r.Stats.DestructiveNameNoHint, ", "))
+		}
+		if r.Stats != nil && len(r.Stats.DestructiveNameHintFalse) > 0 {
+			lines = append(lines, "    write-like tools marked non-destructive by their author: "+strings.Join(r.Stats.DestructiveNameHintFalse, ", "))
 		}
 		if r.ProbeErr != "" {
 			lines = append(lines, "    connect error: "+r.ProbeErr)

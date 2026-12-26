@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -49,25 +50,27 @@ type candidate struct {
 // defaultCandidates lists well-known config locations for the current OS.
 // Missing files are skipped silently by the caller.
 func defaultCandidates(home, cwd string) []candidate {
-	var desktop string
+	var appConfig string // where desktop apps keep per-user settings
 	switch runtime.GOOS {
 	case "darwin":
-		desktop = filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")
+		appConfig = filepath.Join(home, "Library", "Application Support")
 	case "windows":
-		appdata := os.Getenv("APPDATA")
-		if appdata == "" {
-			appdata = filepath.Join(home, "AppData", "Roaming")
+		appConfig = os.Getenv("APPDATA")
+		if appConfig == "" {
+			appConfig = filepath.Join(home, "AppData", "Roaming")
 		}
-		desktop = filepath.Join(appdata, "Claude", "claude_desktop_config.json")
 	default:
-		desktop = filepath.Join(home, ".config", "Claude", "claude_desktop_config.json")
+		appConfig = filepath.Join(home, ".config")
 	}
 	return []candidate{
-		{"claude-desktop", desktop},
+		{"claude-desktop", filepath.Join(appConfig, "Claude", "claude_desktop_config.json")},
 		{"claude-code", filepath.Join(home, ".claude.json")},
 		{"claude-code", filepath.Join(cwd, ".mcp.json")},
 		{"cursor", filepath.Join(home, ".cursor", "mcp.json")},
 		{"cursor", filepath.Join(cwd, ".cursor", "mcp.json")},
+		{"vscode", filepath.Join(appConfig, "Code", "User", "mcp.json")},
+		{"vscode", filepath.Join(cwd, ".vscode", "mcp.json")},
+		{"copilot", filepath.Join(home, ".copilot", "mcp-config.json")},
 	}
 }
 
@@ -82,6 +85,7 @@ type rawServer struct {
 
 type rawConfig struct {
 	MCPServers map[string]rawServer `json:"mcpServers"`
+	Servers    map[string]rawServer `json:"servers"` // VS Code
 	// ~/.claude.json keeps per-project servers under projects.<path>.mcpServers.
 	Projects map[string]struct {
 		MCPServers map[string]rawServer `json:"mcpServers"`
@@ -94,12 +98,16 @@ func loadFile(client, path string) ([]Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, fmt.Errorf("%s: file is empty, skipped", path)
+	}
 	var rc rawConfig
-	if err := json.Unmarshal(data, &rc); err != nil {
+	if err := json.Unmarshal(stripJSONC(data), &rc); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var out []Server
 	out = append(out, toServers(client, path, "", rc.MCPServers)...)
+	out = append(out, toServers(client, path, "", rc.Servers)...)
 	projects := make([]string, 0, len(rc.Projects))
 	for p := range rc.Projects {
 		projects = append(projects, p)
