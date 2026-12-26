@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,7 +26,19 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+// version is set by scripts/build-release.sh. Other builds, such as
+// "go install ...@latest", report the version Go recorded.
+var version = ""
+
+func init() {
+	if version != "" {
+		return
+	}
+	version = "dev"
+	if bi, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(bi.Main.Version, "v") {
+		version = bi.Main.Version[1:]
+	}
+}
 
 type Row struct {
 	Server

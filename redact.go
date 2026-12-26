@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -240,7 +241,9 @@ func homeShortener(home string) func(string) string {
 	if home == "" {
 		return func(v string) string { return v }
 	}
-	re := regexp.MustCompile(regexp.QuoteMeta(home) + `([^A-Za-z0-9._\-]|$)`)
+	// Go errors print paths with %q, which doubles the backslashes on Windows.
+	quoted := strings.Trim(strconv.Quote(home), `"`)
+	re := regexp.MustCompile(`(?:` + regexp.QuoteMeta(home) + `|` + regexp.QuoteMeta(quoted) + `)([^A-Za-z0-9._\-]|$)`)
 	return func(v string) string { return re.ReplaceAllString(v, "~$1") }
 }
 
