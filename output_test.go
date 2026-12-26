@@ -100,3 +100,16 @@ func TestHomePathIsShortened(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeShortenerMatchesQuotedWindowsPaths(t *testing.T) {
+	short := homeShortener(`C:\Users\me`)
+	for in, want := range map[string]string{
+		`C:\Users\me\x`:                 `~\x`,
+		`exec: "C:\\Users\\me\\bin\\s"`: `exec: "~\\bin\\s"`, // as printed with %q
+		`C:\Users\meg\x`:                `C:\Users\meg\x`,
+	} {
+		if got := short(in); got != want {
+			t.Errorf("short(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
